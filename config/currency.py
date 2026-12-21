@@ -1,3 +1,10 @@
+# 원화 환율을 표시할 때 사용하는 외화 수량
+CURRENCY_QUOTE_UNITS = {
+    "JPY": 100,
+    "IDR": 100,
+    "VND": 100,
+}
+
 CURRENCY_LIST = [
     "USD",
     "JPY",

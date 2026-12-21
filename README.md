@@ -1,0 +1,81 @@
+# 환율 수집 파이프라인
+
+Airflow가 원화 기준 환율을 3시간마다 수집해서 Kafka에 보낸다. 현재 구현 범위는 Kafka 발행까지다. Compose로 Spark도 실행할 수 있으며, Kafka 소비와 일별 평균 집계는 이후에 연결할 예정이다.
+
+<br>
+
+## 로컬 실행
+
+Docker Desktop을 켜고 프로젝트 루트의 `.env`에 사용할 환율 API 키를 넣는다.
+
+```dotenv
+EXCHANGE_RATE_API_KEY=
+ECOS_API_KEY=
+KOREAEXIM_API_KEY=
+```
+
+`airflow-init`은 Airflow용 PostgreSQL 초기화를 마치면 종료된다.
+
+```bash
+docker compose up -d
+docker compose ps
+```
+
+<br>
+
+## Airflow 확인
+
+[http://localhost:8080](http://localhost:8080)에서 `admin`으로 로그인한다. 비밀번호는 아래 명령으로 확인한다.<br>
+API 서버 컨테이너를 새로 만들었다면 다시 확인하면 된다.
+
+```bash
+docker compose exec -T airflow-api-server cat /opt/airflow/simple_auth_manager_passwords.json.generated
+```
+
+`exchangerate-stream` DAG의 **Graph**에서 `get_exchangerate → publish_exchangerate` 순서로 연결된 태스크를 볼 수 있다. 예약은 2026-12-21 12:00부터 한국시간 기준 3시간 간격이다. 바로 확인하려면 **Trigger DAG**를 눌러 수동 실행하고, 각 태스크의 **Logs**에서 결과를 확인한다.
+
+`dags/`를 컨테이너에 연결해 두었으므로 DAG 파일을 저장하면 Airflow가 다시 읽는다. 변경 내용이 바로 안 보이면 잠깐 기다렸다가 화면을 새로고침한다.
+
+<br>
+
+## 수집과 전송
+
+1. [`exchange/merge_exchangerate.py`](exchange/merge_exchangerate.py)에서 `exchangerate.dev`의 실시간 환율을 먼저 가져온다. 빠진 통화만 한국은행 ECOS, 한국수출입은행 순서로 보완한다. 통화별로 먼저 수집된 값을 사용한다.
+2. [`dags/kafka_stream.py`](dags/kafka_stream.py)의 수집 태스크는 환율이 한 건도 없으면 실패 처리한다. 전송 태스크는 통화별 단위를 맞춰 Kafka에 보낸 뒤 브로커의 수신 확인을 기다린다. 태스크가 실패하면 Airflow가 최대 3회 재시도한다.
+
+<br>
+
+## Kafka 메시지
+
+토픽은 `exchangerate_data`다. DAG 실행 한 번에 수집된 통화 전체가 **UTF-8 JSON 배열 메시지 하나**로 들어간다. 배열의 각 객체가 통화 한 건이다.
+
+```json
+[
+  {
+    "date": "2026-12-21",
+    "currency": "JPY",
+    "rate": 910.0,
+    "unit": 100,
+    "provider": "koreaexim",
+    "source": "daily",
+    "effective_at": "20261221",
+    "krw_effective_at": null,
+    "is_stale": false,
+    "collected_at": "2026-12-21T12:00:02+09:00"
+  }
+]
+```
+
+- `rate`는 외화 `unit`개당 원화 금액이다. 위 예시는 100엔당 910원이다. [`config/currency.py`](config/currency.py) 기준으로 `JPY`, `IDR`, `VND`는 100단위, 나머지는 1단위로 보낸다.
+- `date`는 한국시간 기준 수집 날짜, `collected_at`은 실제 수집 시각이다. `effective_at`은 공급자가 제공한 환율 기준일 또는 기준 시각이다.
+- 컨테이너에서는 `kafka:29092`, 로컬 PC에서는 `localhost:9092`로 접속한다.
+
+`publish_exchangerate`가 성공한 뒤 아래 명령으로 토픽에 남아 있는 가장 오래된 메시지 1개를 볼 수 있다.
+
+```bash
+docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server kafka:29092 \
+  --topic exchangerate_data \
+  --from-beginning \
+  --max-messages 1
+```

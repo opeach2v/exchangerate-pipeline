@@ -36,8 +36,15 @@ with DAG(
     @task(task_id='publish_exchangerate')
     def publish_exchangerate(rates):
         from kafka import KafkaProducer
+        from config.currency import CURRENCY_QUOTE_UNITS
 
-        payload = json.dumps(rates).encode('utf-8')
+        # 수집된 1단위 환율을 Kafka에서 사용할 통화별 고시 단위로 환산한다.
+        records = []
+        for item in rates:
+            unit = CURRENCY_QUOTE_UNITS.get(item['currency'], 1)
+            records.append({**item, 'rate': item['rate'] * unit, 'unit': unit})
+
+        payload = json.dumps(records).encode('utf-8')
         producer = KafkaProducer(
             bootstrap_servers=getenv('KAFKA_BOOTSTRAP_SERVERS', 'kafka:29092').split(','),
             acks='all',
