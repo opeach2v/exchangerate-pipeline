@@ -1,6 +1,11 @@
 x-airflow-common: &airflow-common
   image: apache/airflow:3.1.8
   environment:
+    _PIP_ADDITIONAL_REQUIREMENTS: kafka-python requests python-dotenv
+    PYTHONPATH: /opt/airflow/project
+    ECOS_API_KEY: ${ECOS_API_KEY:-}
+    EXCHANGE_RATE_API_KEY: ${EXCHANGE_RATE_API_KEY:-}
+    KOREAEXIM_API_KEY: ${KOREAEXIM_API_KEY:-}
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
@@ -9,6 +14,8 @@ x-airflow-common: &airflow-common
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:-local-dev-airflow-jwt-secret-change-me}
   volumes:
     - ./dags:/opt/airflow/dags:ro
+    - ./config:/opt/airflow/project/config:ro
+    - ./exchange:/opt/airflow/project/exchange:ro
     - airflow-logs:/opt/airflow/logs
 
 services:
