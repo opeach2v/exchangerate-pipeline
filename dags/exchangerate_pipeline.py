@@ -62,5 +62,12 @@ with DAG(
                 producer.send(topic, payload, partition=partition).get(timeout=30)
         finally:
             producer.close(timeout=5)
+            
+    # 3. spark_stream 호출 > 평균 내서 db 저장
+    @task(task_id='call_spark')
+    def call_spark() :
+        from spark.spark_stream import spark_stream
+        
+        spark_stream()
 
     publish_exchangerate(get_merge_exchangerate_data())

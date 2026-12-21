@@ -1,6 +1,6 @@
 # 환율 수집 파이프라인
 
-Airflow가 원화 기준 환율을 3시간마다 수집해서 Kafka에 보낸다. 현재 구현 범위는 Kafka 발행까지다. Compose로 Spark도 실행할 수 있으며, Kafka 소비와 일별 평균 집계는 이후에 연결할 예정이다.
+Airflow가 원화 기준 환율을 3시간마다 수집해서 Kafka에 보낸다. Spark 작업을 실행하면 Kafka에 들어온 환율을 일별로 집계해 PostgreSQL에 저장한다.
 
 <br>
 
@@ -41,7 +41,7 @@ docker compose exec -T airflow-api-server cat /opt/airflow/simple_auth_manager_p
 ## 수집과 전송
 
 1. [`exchange/merge_exchangerate.py`](exchange/merge_exchangerate.py)에서 `exchangerate.dev`의 실시간 환율을 먼저 가져온다. 빠진 통화만 한국은행 ECOS, 한국수출입은행 순서로 보완한다. 통화별로 먼저 수집된 값을 사용한다.
-2. [`dags/kafka_stream.py`](dags/kafka_stream.py)의 수집 태스크는 환율이 한 건도 없으면 실패 처리한다. 전송 태스크는 통화별 단위를 맞춰 Kafka에 보낸 뒤 브로커의 수신 확인을 기다린다. 태스크가 실패하면 Airflow가 최대 3회 재시도한다.
+2. [`dags/exchangerate_pipeline.py`](dags/exchangerate_pipeline.py)의 수집 태스크는 환율이 한 건도 없으면 실패 처리한다. 전송 태스크는 통화별 단위를 맞춰 Kafka에 보낸 뒤 브로커의 수신 확인을 기다린다. 태스크가 실패하면 Airflow가 최대 3회 재시도한다.
 
 <br>
 
@@ -84,3 +84,17 @@ docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
   --from-beginning \
   --max-messages 1
 ```
+
+## Spark 집계 실행
+
+프로젝트 루트의 `.env`에 집계 결과를 저장할 PostgreSQL의 `PIPELINE_DB_HOST`, `PIPELINE_DB_PORT`, `PIPELINE_DB_NAME`, `PIPELINE_DB_USER`, `PIPELINE_DB_PASSWORD`를 설정한다. 같은 Compose의 PostgreSQL을 사용한다면 호스트는 `postgres`다. 대상 데이터베이스는 미리 만들어 둔다.
+
+```bash
+docker compose run --rm --build spark-stream
+```
+
+[`spark/spark_stream.py`](spark/spark_stream.py)는 Kafka 배열을 통화별 행으로 펼치고, 파티션에서 `unit`을 가져온다. `date`, `currency`, `unit`별로 환율 평균과 마지막 수집 시각을 계산해 미리 만들어 둔 `public.exchange_rate`에 저장한다. 통화별 단위가 고정되어 있으므로 DB에서는 `(date, currency)`를 키로 갱신한다.
+
+작업은 실행 시점에 읽을 수 있는 메시지를 처리한 뒤 종료한다. `spark-state` 볼륨의 체크포인트로 다음 실행에서 Kafka 오프셋과 누적 집계를 이어받는다. 현재 Spark 작업은 위 명령으로 실행한다.
+
+`date`는 수집 시각을 한국시간으로 변환한 날짜다. `last_at`은 `+09:00`을 붙여 기존 `timestamptz` 컬럼에 넘긴다. PostgreSQL에서 한국시간으로 조회하려면 조회 연결의 시간대를 `Asia/Seoul`로 설정한다.

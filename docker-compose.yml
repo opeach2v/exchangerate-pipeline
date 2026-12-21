@@ -20,7 +20,6 @@ x-airflow-common: &airflow-common
 
 services:
   postgres:
-    # Airflow metadata database. Pipeline data will go to Supabase.
     image: postgres:16
     environment:
       POSTGRES_USER: airflow
@@ -125,10 +124,44 @@ services:
       - --memory
       - 1g
       - spark://spark-master:7077
+    volumes:
+      - spark-state:/opt/spark/state
     depends_on:
       - spark-master
+
+  spark-stream:
+    profiles: [jobs]
+    build: ./spark
+    command:
+      - /opt/spark/bin/spark-submit
+      - --master
+      - spark://spark-master:7077
+      - --packages
+      - org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.2
+      - --conf
+      - spark.jars.ivy=/opt/spark/state/ivy
+      - /opt/spark/project/spark/spark_stream.py
+    environment:
+      PYTHONPATH: /opt/spark/project:/opt/spark/python-app-deps
+      PIPELINE_DB_HOST: ${PIPELINE_DB_HOST:-}
+      PIPELINE_DB_PORT: ${PIPELINE_DB_PORT:-}
+      PIPELINE_DB_NAME: ${PIPELINE_DB_NAME:-}
+      PIPELINE_DB_USER: ${PIPELINE_DB_USER:-}
+      PIPELINE_DB_PASSWORD: ${PIPELINE_DB_PASSWORD:-}
+    volumes:
+      - ./spark:/opt/spark/project/spark:ro
+      - ./config:/opt/spark/project/config:ro
+      - spark-state:/opt/spark/state
+    depends_on:
+      kafka:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      spark-worker:
+        condition: service_started
 
 volumes:
   airflow-logs:
   postgres-data:
   kafka-data:
+  spark-state:
