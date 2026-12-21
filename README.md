@@ -85,6 +85,8 @@ docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
   --max-messages 1
 ```
 
+<br>
+
 ## Spark 집계 실행
 
 프로젝트 루트의 `.env`에 집계 결과를 저장할 PostgreSQL의 `PIPELINE_DB_HOST`, `PIPELINE_DB_PORT`, `PIPELINE_DB_NAME`, `PIPELINE_DB_USER`, `PIPELINE_DB_PASSWORD`를 설정한다. 같은 Compose의 PostgreSQL을 사용한다면 호스트는 `postgres`다. 대상 데이터베이스와 `public.exchange_rate` 테이블은 미리 만들어 둔다.
@@ -96,6 +98,8 @@ docker compose run --rm --build spark-stream
 [`spark/spark_stream.py`](spark/spark_stream.py)는 Kafka 배열을 통화별 행으로 펼치고, 파티션에서 `unit`을 가져온다. `date`, `currency`, `unit`별로 누적 평균과 마지막 수집 시각을 계산한다.
 
 Airflow는 Kafka 전송이 성공하면 `spark-runner`에 작업을 요청하고 완료 결과를 기다린다. 위 명령은 Spark만 따로 실행할 때 쓴다. 작업은 실행 시점에 읽을 수 있는 메시지를 처리한 뒤 종료하고, 다음 실행은 `spark-state`의 체크포인트로 Kafka 오프셋과 누적 집계를 이어받는다.
+
+<br>
 
 ## PostgreSQL 저장 결과
 
