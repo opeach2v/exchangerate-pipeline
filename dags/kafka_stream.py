@@ -38,20 +38,28 @@ with DAG(
         from kafka import KafkaProducer
         from config.currency import CURRENCY_QUOTE_UNITS
 
-        # 수집된 1단위 환율을 Kafka에서 사용할 통화별 고시 단위로 환산한다.
-        records = []
+        topic = 'exchangerate_data'
+        partition_by_unit = {1: 0, 100: 1}
+        records_by_partition = {}
         for item in rates:
             unit = CURRENCY_QUOTE_UNITS.get(item['currency'], 1)
-            records.append({**item, 'rate': item['rate'] * unit, 'unit': unit})
+            partition = partition_by_unit[unit]
+            records_by_partition.setdefault(partition, []).append(
+                {**item, 'rate': item['rate'] * unit}
+            )
 
-        payload = json.dumps(records).encode('utf-8')
         producer = KafkaProducer(
             bootstrap_servers=getenv('KAFKA_BOOTSTRAP_SERVERS', 'kafka:29092').split(','),
             acks='all',
             max_block_ms=5000,
         )
         try:
-            producer.send('exchangerate_data', payload).get(timeout=30)
+            if not records_by_partition.keys() <= producer.partitions_for(topic):
+                raise RuntimeError(f'{topic} 토픽에 파티션 0과 1이 필요합니다.')
+
+            for partition, records in records_by_partition.items():
+                payload = json.dumps(records).encode('utf-8')
+                producer.send(topic, payload, partition=partition).get(timeout=30)
         finally:
             producer.close(timeout=5)
 

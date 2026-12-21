@@ -47,7 +47,12 @@ docker compose exec -T airflow-api-server cat /opt/airflow/simple_auth_manager_p
 
 ## Kafka 메시지
 
-토픽은 `exchangerate_data`다. DAG 실행 한 번에 수집된 통화 전체가 **UTF-8 JSON 배열 메시지 하나**로 들어간다. 배열의 각 객체가 통화 한 건이다.
+토픽은 `exchangerate_data`다. 한 번 수집한 환율을 단위별 **UTF-8 JSON 배열 메시지**로 나눠 보낸다. 배열의 각 객체가 통화 한 건이다.
+
+- 파티션 `0`은 `unit=1`인 환율을 받는다.
+- 파티션 `1`은 `unit=100`인 환율을 받는다.
+
+해당 단위의 환율을 하나도 수집하지 못했으면 그 파티션에는 보내지 않는다. Spark에서 집계할 때는 Kafka 레코드의 `partition` 컬럼을 위 기준으로 `unit`으로 변환해서 각 환율 행에 붙이면 된다.
 
 ```json
 [
@@ -55,7 +60,6 @@ docker compose exec -T airflow-api-server cat /opt/airflow/simple_auth_manager_p
     "date": "2026-12-21",
     "currency": "JPY",
     "rate": 910.0,
-    "unit": 100,
     "provider": "koreaexim",
     "source": "daily",
     "effective_at": "20261221",
@@ -66,16 +70,17 @@ docker compose exec -T airflow-api-server cat /opt/airflow/simple_auth_manager_p
 ]
 ```
 
-- `rate`는 외화 `unit`개당 원화 금액이다. 위 예시는 100엔당 910원이다. [`config/currency.py`](config/currency.py) 기준으로 `JPY`, `IDR`, `VND`는 100단위, 나머지는 1단위로 보낸다.
+- `rate`는 해당 파티션의 단위당 원화 금액이다. 위 예시는 파티션 `1`에 들어가는 100엔당 910원이다. [`config/currency.py`](config/currency.py) 기준으로 `JPY`, `IDR`, `VND`는 100단위, 나머지는 1단위로 보낸다.
 - `date`는 한국시간 기준 수집 날짜, `collected_at`은 실제 수집 시각이다. `effective_at`은 공급자가 제공한 환율 기준일 또는 기준 시각이다.
 - 컨테이너에서는 `kafka:29092`, 로컬 PC에서는 `localhost:9092`로 접속한다.
 
-`publish_exchangerate`가 성공한 뒤 아래 명령으로 토픽에 남아 있는 가장 오래된 메시지 1개를 볼 수 있다.
+`publish_exchangerate`가 성공한 뒤 아래 명령으로 파티션 번호와 메시지 1개를 볼 수 있다.
 
 ```bash
 docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
   --bootstrap-server kafka:29092 \
   --topic exchangerate_data \
+  --property print.partition=true \
   --from-beginning \
   --max-messages 1
 ```
