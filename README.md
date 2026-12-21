@@ -87,14 +87,25 @@ docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
 
 ## Spark 집계 실행
 
-프로젝트 루트의 `.env`에 집계 결과를 저장할 PostgreSQL의 `PIPELINE_DB_HOST`, `PIPELINE_DB_PORT`, `PIPELINE_DB_NAME`, `PIPELINE_DB_USER`, `PIPELINE_DB_PASSWORD`를 설정한다. 같은 Compose의 PostgreSQL을 사용한다면 호스트는 `postgres`다. 대상 데이터베이스는 미리 만들어 둔다.
+프로젝트 루트의 `.env`에 집계 결과를 저장할 PostgreSQL의 `PIPELINE_DB_HOST`, `PIPELINE_DB_PORT`, `PIPELINE_DB_NAME`, `PIPELINE_DB_USER`, `PIPELINE_DB_PASSWORD`를 설정한다. 같은 Compose의 PostgreSQL을 사용한다면 호스트는 `postgres`다. 대상 데이터베이스와 `public.exchange_rate` 테이블은 미리 만들어 둔다.
 
 ```bash
 docker compose run --rm --build spark-stream
 ```
 
-[`spark/spark_stream.py`](spark/spark_stream.py)는 Kafka 배열을 통화별 행으로 펼치고, 파티션에서 `unit`을 가져온다. `date`, `currency`, `unit`별로 환율 평균과 마지막 수집 시각을 계산해 미리 만들어 둔 `public.exchange_rate`에 저장한다. 통화별 단위가 고정되어 있으므로 DB에서는 `(date, currency)`를 키로 갱신한다.
+[`spark/spark_stream.py`](spark/spark_stream.py)는 Kafka 배열을 통화별 행으로 펼치고, 파티션에서 `unit`을 가져온다. `date`, `currency`, `unit`별로 누적 평균과 마지막 수집 시각을 계산한다.
 
 Airflow는 Kafka 전송이 성공하면 `spark-runner`에 작업을 요청하고 완료 결과를 기다린다. 위 명령은 Spark만 따로 실행할 때 쓴다. 작업은 실행 시점에 읽을 수 있는 메시지를 처리한 뒤 종료하고, 다음 실행은 `spark-state`의 체크포인트로 Kafka 오프셋과 누적 집계를 이어받는다.
 
-`date`는 수집 시각을 한국시간으로 변환한 날짜다. `last_at`은 `+09:00`을 붙여 기존 `timestamptz` 컬럼에 넘긴다. PostgreSQL에서 한국시간으로 조회하려면 조회 연결의 시간대를 `Asia/Seoul`로 설정한다.
+## PostgreSQL 저장 결과
+
+`public.exchange_rate`에는 날짜와 통화 조합 `(date, currency)`마다 한 행을 둔다. Spark는 `INSERT ... ON CONFLICT ... DO UPDATE`로 저장한다.
+
+- 해당 날짜와 통화의 행이 처음 들어오면 **INSERT**한다.
+- 이미 있으면 **UPDATE**로 `rate_avg`, `unit`, `last_at`을 갱신한다. 예를 들어 오늘 USD는 기존 행을 갱신하고, 내일 처음 들어온 USD는 새 행에 저장한다.
+
+`rate_avg`는 같은 날 수집한 환율의 누적 평균이며, 저장할 때 소수점 둘째 자리로 반올림한다. `date`는 한국시간 기준 수집 날짜, `last_at`은 마지막 수집 시각이다. PostgreSQL에서 한국시간으로 조회하려면 조회 연결의 시간대를 `Asia/Seoul`로 설정한다.
+
+아래는 PostgreSQL에 저장된 실제 집계 결과다. `unit`이 100인 JPY는 100엔당 `825.48`원, `unit`이 1인 USD는 1달러당 `1,334.38`원으로 표시된다.
+
+![PostgreSQL exchange_rate 테이블에 저장된 통화별 평균 환율과 마지막 수집 시각](image/추가된데이터.png)
