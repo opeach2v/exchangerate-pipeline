@@ -32,7 +32,7 @@ API 서버 컨테이너를 새로 만들었다면 다시 확인하면 된다.
 docker compose exec -T airflow-api-server cat /opt/airflow/simple_auth_manager_passwords.json.generated
 ```
 
-`exchangerate-stream` DAG의 **Graph**에서 `get_exchangerate → publish_exchangerate` 순서로 연결된 태스크를 볼 수 있다. 예약은 2026-12-21 12:00부터 한국시간 기준 3시간 간격이다. 바로 확인하려면 **Trigger DAG**를 눌러 수동 실행하고, 각 태스크의 **Logs**에서 결과를 확인한다.
+`exchangerate-stream` DAG의 **Graph**에서 `get_exchangerate → publish_exchangerate → call_spark` 순서로 연결된 태스크를 볼 수 있다. 예약은 2026-12-21 12:00부터 한국시간 기준 3시간 간격이다. 바로 확인하려면 **Trigger DAG**를 눌러 수동 실행한다. Spark 작업 로그는 `docker compose logs spark-runner`에서 확인할 수 있다.
 
 `dags/`를 컨테이너에 연결해 두었으므로 DAG 파일을 저장하면 Airflow가 다시 읽는다. 변경 내용이 바로 안 보이면 잠깐 기다렸다가 화면을 새로고침한다.
 
@@ -95,6 +95,6 @@ docker compose run --rm --build spark-stream
 
 [`spark/spark_stream.py`](spark/spark_stream.py)는 Kafka 배열을 통화별 행으로 펼치고, 파티션에서 `unit`을 가져온다. `date`, `currency`, `unit`별로 환율 평균과 마지막 수집 시각을 계산해 미리 만들어 둔 `public.exchange_rate`에 저장한다. 통화별 단위가 고정되어 있으므로 DB에서는 `(date, currency)`를 키로 갱신한다.
 
-작업은 실행 시점에 읽을 수 있는 메시지를 처리한 뒤 종료한다. `spark-state` 볼륨의 체크포인트로 다음 실행에서 Kafka 오프셋과 누적 집계를 이어받는다. 현재 Spark 작업은 위 명령으로 실행한다.
+Airflow는 Kafka 전송이 성공하면 `spark-runner`에 작업을 요청하고 완료 결과를 기다린다. 위 명령은 Spark만 따로 실행할 때 쓴다. 작업은 실행 시점에 읽을 수 있는 메시지를 처리한 뒤 종료하고, 다음 실행은 `spark-state`의 체크포인트로 Kafka 오프셋과 누적 집계를 이어받는다.
 
 `date`는 수집 시각을 한국시간으로 변환한 날짜다. `last_at`은 `+09:00`을 붙여 기존 `timestamptz` 컬럼에 넘긴다. PostgreSQL에서 한국시간으로 조회하려면 조회 연결의 시간대를 `Asia/Seoul`로 설정한다.

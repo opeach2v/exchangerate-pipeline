@@ -129,18 +129,11 @@ services:
     depends_on:
       - spark-master
 
-  spark-stream:
+  spark-stream: &spark-job
     profiles: [jobs]
+    image: exchangerate-spark-job
     build: ./spark
-    command:
-      - /opt/spark/bin/spark-submit
-      - --master
-      - spark://spark-master:7077
-      - --packages
-      - org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.2
-      - --conf
-      - spark.jars.ivy=/opt/spark/state/ivy
-      - /opt/spark/project/spark/spark_stream.py
+    command: ["python3", "/opt/spark/project/spark/run_job.py"]
     environment:
       PYTHONPATH: /opt/spark/project:/opt/spark/python-app-deps
       PIPELINE_DB_HOST: ${PIPELINE_DB_HOST:-}
@@ -159,6 +152,11 @@ services:
         condition: service_healthy
       spark-worker:
         condition: service_started
+
+  spark-runner:
+    <<: *spark-job
+    profiles: []
+    command: ["python3", "/opt/spark/project/spark/run_job.py", "--serve"]
 
 volumes:
   airflow-logs:

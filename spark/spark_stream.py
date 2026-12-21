@@ -15,7 +15,7 @@ RATE_SCHEMA = ArrayType(StructType([
 ]))
 UPSERT_RATE = '''
     INSERT INTO public.exchange_rate (date, currency, unit, rate_avg, last_at)
-    VALUES (%s, %s, %s, %s, %s::timestamptz)
+    VALUES (%s, %s, %s, round(%s::numeric, 2), %s::timestamptz)
     ON CONFLICT (date, currency) DO UPDATE SET
         unit = EXCLUDED.unit,
         rate_avg = EXCLUDED.rate_avg,
