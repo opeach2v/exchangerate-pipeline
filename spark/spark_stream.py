@@ -1,9 +1,10 @@
 import os
+from functools import partial
 
 from pyspark.sql import SparkSession, functions as F
 from pyspark.sql.types import ArrayType, DoubleType, StringType, StructField, StructType
 
-from config.postgres import DB_HOST, DB_NAME, DB_PASSWORD, DB_PORT, DB_USER
+from config.supabase import ExchangeRates
 
 
 KAFKA_TOPIC = 'exchangerate_data'
@@ -13,14 +14,6 @@ RATE_SCHEMA = ArrayType(StructType([
     StructField('rate', DoubleType()),
     StructField('collected_at', StringType()),
 ]))
-UPSERT_RATE = '''
-    INSERT INTO public.exchange_rate (date, currency, unit, rate_avg, last_at)
-    VALUES (%s, %s, %s, round(%s::numeric, 2), %s::timestamptz)
-    ON CONFLICT (date, currency) DO UPDATE SET
-        unit = EXCLUDED.unit,
-        rate_avg = EXCLUDED.rate_avg,
-        last_at = EXCLUDED.last_at
-'''
 
 
 def calculate_daily_rates(messages):
@@ -39,27 +32,20 @@ def calculate_daily_rates(messages):
     )
 
 
-def write_daily_rates(batch, _batch_id):
-    import psycopg
-
+def write_daily_rates(batch, _batch_id, *, store):
     rows = batch.select(
         'date', 'currency', 'unit', 'rate_avg',
         F.date_format('last_at', "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX").alias('last_at'),
     ).collect()
-    if not rows:
-        return
-
-    with psycopg.connect(
-        host=DB_HOST, port=DB_PORT, dbname=DB_NAME, user=DB_USER,
-        password=DB_PASSWORD, connect_timeout=10, options=f'-c timezone={TIME_ZONE}',
-    ) as conn:
-        with conn.cursor() as cursor:
-            cursor.executemany(UPSERT_RATE, [tuple(row) for row in rows])
+    for start in range(0, len(rows), 500):
+        payload = [row.asDict() for row in rows[start:start + 500]]
+        for row in payload:
+            row['date'] = row['date'].isoformat()
+        store.upsert(payload)
 
 
 def spark_stream():
-    if not all((DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD)):
-        raise RuntimeError('PIPELINE_DB_HOST, PORT, NAME, USER, PASSWORD 설정을 확인하세요.')
+    store = ExchangeRates()
 
     spark = (
         SparkSession.builder.appName('ExchangeRateDailyAverage')
@@ -79,7 +65,7 @@ def spark_stream():
             calculate_daily_rates(messages).writeStream
             .outputMode('update')
             .option('checkpointLocation', os.getenv('SPARK_CHECKPOINT_DIR', '/opt/spark/state/exchange-rate'))
-            .foreachBatch(write_daily_rates)
+            .foreachBatch(partial(write_daily_rates, store=store))
             .trigger(availableNow=True)
             .start()
         )

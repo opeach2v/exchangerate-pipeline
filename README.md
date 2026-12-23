@@ -1,22 +1,37 @@
 # 환율 수집 파이프라인
 
-Airflow가 월요일부터 금요일까지 3시간 간격으로 실행된다. 영업일에 조회한 환율은 Kafka를 거쳐 Spark가 일별로 집계하고 PostgreSQL에 저장한다. 토요일과 일요일은 하루 한 번 PostgreSQL에서 전날 환율을 이월한다.
+Airflow가 월요일부터 금요일까지 3시간 간격으로 실행된다. 영업일에 조회한 환율은 Kafka를 거쳐 Spark가 일별로 집계하고 Supabase에 저장한다. 토요일과 일요일은 하루 한 번 Supabase에서 전날 환율을 이월한다.
 
 <br>
 
 ## 로컬 실행
 
-Docker Desktop을 켜고 프로젝트 루트의 `.env`에 사용할 환율 API 키를 넣는다.
+Docker Desktop을 켜고 프로젝트 루트의 `.env`에 환율 API 키와 Supabase 접속 정보를 넣는다.
 
 ```dotenv
 ECOS_API_KEY=
 KOREAEXIM_API_KEY=
+SUPABASE_URL=https://<project-ref>.supabase.co
+SUPABASE_API_KEY=
 ```
 
-`airflow-init`은 Airflow용 PostgreSQL 초기화를 마치면 종료된다.
+`SUPABASE_API_KEY`에는 Dashboard의 Secret key(`sb_secret_...`) 또는 기존 `service_role` 키를 넣는다. Supabase Data API를 활성화하고, 기본키 `id`와 `(date, currency)` 유일 제약조건이 있는 `public.exchange_rate` 테이블을 준비한다. SQL Editor에서 서버 역할에 테이블 권한을 부여한다.
+
+```sql
+GRANT SELECT, INSERT, UPDATE ON TABLE public.exchange_rate TO service_role;
+```
+
+`airflow-init`은 `airflow-data` 볼륨의 SQLite 초기화를 마치면 종료된다. 기존 로컬 PostgreSQL 구성에서 전환할 때는 먼저 환율 테이블의 데이터를 Supabase로 옮긴다. 전환 후 Airflow 실행 이력은 SQLite에 새로 쌓이고, 이전 DB 볼륨은 보관된다.
+
+기존 PostgreSQL 컨테이너가 실행 중이라면 `docker ps --filter label=com.docker.compose.service=postgres`에서 이름을 확인하고, 아래처럼 환율 테이블을 CSV로 내보낼 수 있다. `exchangerate`에는 기존 환율 DB 이름을 넣는다.
 
 ```bash
-docker compose up -d
+docker exec -i <postgres-container> psql -X -q -v ON_ERROR_STOP=1 -U airflow -d exchangerate \
+  -c 'COPY public.exchange_rate TO STDOUT WITH (FORMAT CSV, HEADER true);' > exchange_rate.csv
+```
+
+```bash
+docker compose up -d --build --remove-orphans
 docker compose ps
 ```
 
@@ -42,7 +57,7 @@ docker compose exec -T airflow-api-server cat /opt/airflow/simple_auth_manager_p
 1. [`exchange/merge_exchangerate.py`](exchange/merge_exchangerate.py)에서 한국은행 ECOS의 일별 환율을 먼저 조회한다. 빠진 통화만 한국수출입은행의 고시환율로 보완한다.
 2. [`dags/exchangerate_pipeline.py`](dags/exchangerate_pipeline.py)의 수집 태스크는 환율이 한 건도 없으면 실패 처리한다. 전송 태스크는 통화별 단위를 맞춰 Kafka에 보낸 뒤 브로커의 수신 확인을 기다린다. 태스크가 실패하면 Airflow가 최대 3회 재시도한다.
 
-토요일, 일요일, 한국 공휴일에는 전날 PostgreSQL에 저장된 통화별 환율을 당일에 이월한다. `unit`, `rate_avg`, `last_at`은 전날 값을 그대로 쓰고 이미 저장된 행은 보존한다. 이 날은 PostgreSQL에 직접 저장하므로 Kafka 전송과 Spark 집계를 건너뛴다. 전날 값이 빠진 통화는 실행 로그에 남는다.
+토요일, 일요일, 한국 공휴일에는 전날 Supabase에 저장된 통화별 환율을 당일에 이월한다. `unit`, `rate_avg`, `last_at`은 전날 값을 그대로 쓰고 이미 저장된 행은 보존한다. 이 날은 Supabase에 직접 저장하므로 Kafka 전송과 Spark 집계를 건너뛴다. 전날 값이 빠진 통화는 실행 로그에 남는다.
 
 <br>
 
@@ -90,7 +105,7 @@ docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
 
 ## Spark 집계 실행
 
-프로젝트 루트의 `.env`에 집계 결과를 저장할 PostgreSQL의 `PIPELINE_DB_HOST`, `PIPELINE_DB_PORT`, `PIPELINE_DB_NAME`, `PIPELINE_DB_USER`, `PIPELINE_DB_PASSWORD`를 설정한다. 같은 Compose의 PostgreSQL을 사용한다면 호스트는 `postgres`다. 대상 데이터베이스와 `public.exchange_rate` 테이블은 미리 만들어 둔다.
+프로젝트 루트의 `.env`에 설정한 Supabase의 `public.exchange_rate`에 집계 결과를 저장한다.
 
 ```bash
 docker compose run --rm --build spark-stream
@@ -102,18 +117,18 @@ Airflow는 Kafka 전송이 성공하면 `spark-runner`에 작업을 요청하고
 
 <br>
 
-## PostgreSQL 저장 결과
+## Supabase 저장 결과
 
-`public.exchange_rate`에는 날짜와 통화 조합 `(date, currency)`마다 한 행을 둔다. Spark는 `INSERT ... ON CONFLICT ... DO UPDATE`로 저장한다.
+`public.exchange_rate`에는 날짜와 통화 조합 `(date, currency)`마다 한 행을 둔다. Spark는 Supabase Data API의 upsert로 저장한다.
 
 - 해당 날짜와 통화의 행이 처음 들어오면 **INSERT**한다.
 - 이미 있으면 **UPDATE**로 `rate_avg`, `unit`, `last_at`을 갱신한다. 예를 들어 오늘 USD는 기존 행을 갱신하고, 내일 처음 들어온 USD는 새 행에 저장한다.
 
-`rate_avg`는 같은 날 수집한 환율의 누적 평균이며, 저장할 때 소수점 둘째 자리로 반올림한다. `date`는 한국시간 기준 수집 날짜, `last_at`은 마지막 수집 시각이다. PostgreSQL에서 한국시간으로 조회하려면 조회 연결의 시간대를 `Asia/Seoul`로 설정한다.
+`rate_avg`는 같은 날 수집한 환율의 누적 평균이며, 테이블의 `numeric(12,2)` 컬럼에 저장할 때 소수점 둘째 자리로 반올림된다. `date`는 한국시간 기준 수집 날짜, `last_at`은 마지막 수집 시각이다.
 
-아래는 PostgreSQL에 저장된 실제 집계 결과다. `unit`이 100인 JPY는 100엔당 `825.48`원, `unit`이 1인 USD는 1달러당 `1,334.38`원으로 표시된다.
+아래는 기존 집계 결과 예시다. `unit`이 100인 JPY는 100엔당 `825.48`원, `unit`이 1인 USD는 1달러당 `1,334.38`원으로 표시된다.
 
-![PostgreSQL exchange_rate 테이블에 저장된 통화별 평균 환율과 마지막 수집 시각](image/추가된데이터.png)
+![exchange_rate 테이블에 저장된 통화별 평균 환율과 마지막 수집 시각](image/추가된데이터.png)
 
 <br>
 
@@ -121,8 +136,4 @@ Airflow는 Kafka 전송이 성공하면 `spark-runner`에 작업을 요청하고
 
 Airflow에서 `exchangerate-backfill`을 단일 실행한다. 기본 기간인 `2026-04-01`부터 `2026-12-20`까지는 ECOS 일별 환율을 쓰고 누락된 통화만 한국수출입은행에서 보완한다. 양 끝 날짜를 포함하며 `last_at`은 원천에서 조회한 실제 시각이다.
 
-PostgreSQL에 없는 `(date, currency)`만 추가한다. 주말과 한국 공휴일은 날짜순으로 전날 저장값을 이월하므로 연휴도 하루씩 이어서 채운다. 평일에 두 원천 모두 값이 없거나 휴일에 전날 값이 없는 통화는 로그에 남는다. 기존 Compose 환경에서 새 설정을 적용하려면 아래 명령으로 Airflow 컨테이너를 갱신한다.
-
-```bash
-docker compose up -d --no-deps airflow-api-server airflow-scheduler airflow-dag-processor
-```
+Supabase에 없는 `(date, currency)`만 추가한다. 주말과 한국 공휴일은 날짜순으로 전날 저장값을 이월하므로 연휴도 하루씩 이어서 채운다. 평일에 두 원천 모두 값이 없거나 휴일에 전날 값이 없는 통화는 로그에 남는다.

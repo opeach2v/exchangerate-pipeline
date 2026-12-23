@@ -1,60 +1,28 @@
 x-airflow-common: &airflow-common
   image: apache/airflow:3.1.8
-  environment:
+  environment: &airflow-env
     _PIP_ADDITIONAL_REQUIREMENTS: kafka-python requests python-dotenv holidays
     PYTHONPATH: /opt/airflow/project
     ECOS_API_KEY: ${ECOS_API_KEY:-}
     KOREAEXIM_API_KEY: ${KOREAEXIM_API_KEY:-}
-    PIPELINE_DB_HOST: ${PIPELINE_DB_HOST:-}
-    PIPELINE_DB_PORT: ${PIPELINE_DB_PORT:-}
-    PIPELINE_DB_NAME: ${PIPELINE_DB_NAME:-}
-    PIPELINE_DB_USER: ${PIPELINE_DB_USER:-}
-    PIPELINE_DB_PASSWORD: ${PIPELINE_DB_PASSWORD:-}
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__PARALLELISM: "2"
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
-    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: sqlite:////opt/airflow/airflow.db
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-api-server:8080/execution/
     AIRFLOW__API__SECRET_KEY: ${AIRFLOW_API_SECRET_KEY:-local-dev-airflow-api-secret-change-me}
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:-local-dev-airflow-jwt-secret-change-me}
   volumes:
+    - airflow-data:/opt/airflow
     - ./dags:/opt/airflow/dags:ro
     - ./config:/opt/airflow/project/config:ro
     - ./exchange:/opt/airflow/project/exchange:ro
     - airflow-logs:/opt/airflow/logs
 
 services:
-  postgres:
-    image: postgres:16
-    environment:
-      POSTGRES_USER: airflow
-      POSTGRES_PASSWORD: airflow
-      POSTGRES_DB: airflow
-    ports:
-      - "127.0.0.1:5432:5432"
-    volumes:
-      - postgres-data:/var/lib/postgresql/data
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "pg_isready",
-          "-h",
-          "127.0.0.1",
-          "-U",
-          "airflow",
-          "-d",
-          "airflow",
-        ]
-      interval: 5s
-      timeout: 5s
-      retries: 12
-
   airflow-init:
     <<: *airflow-common
     command: ["db", "migrate"]
-    depends_on:
-      postgres:
-        condition: service_healthy
 
   airflow-api-server:
     <<: *airflow-common
@@ -73,6 +41,10 @@ services:
   airflow-scheduler:
     <<: *airflow-common
     command: scheduler
+    environment:
+      <<: *airflow-env
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_API_KEY: ${SUPABASE_API_KEY:-}
     depends_on:
       airflow-api-server:
         condition: service_healthy
@@ -140,11 +112,8 @@ services:
     command: ["python3", "/opt/spark/project/spark/run_job.py"]
     environment:
       PYTHONPATH: /opt/spark/project:/opt/spark/python-app-deps
-      PIPELINE_DB_HOST: ${PIPELINE_DB_HOST:-}
-      PIPELINE_DB_PORT: ${PIPELINE_DB_PORT:-}
-      PIPELINE_DB_NAME: ${PIPELINE_DB_NAME:-}
-      PIPELINE_DB_USER: ${PIPELINE_DB_USER:-}
-      PIPELINE_DB_PASSWORD: ${PIPELINE_DB_PASSWORD:-}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_API_KEY: ${SUPABASE_API_KEY:-}
     volumes:
       - ./spark:/opt/spark/project/spark:ro
       - ./config:/opt/spark/project/config:ro
@@ -152,8 +121,6 @@ services:
     depends_on:
       kafka:
         condition: service_started
-      postgres:
-        condition: service_healthy
       spark-worker:
         condition: service_started
 
@@ -164,6 +131,6 @@ services:
 
 volumes:
   airflow-logs:
-  postgres-data:
+  airflow-data:
   kafka-data:
   spark-state:

@@ -29,16 +29,15 @@ with DAG(
     # 1. 환율 수집
     @task(task_id='get_exchangerate')
     def get_merge_exchangerate_data():
-        from contextlib import closing
-
-        from exchange.backfill import carry_forward_rates, connect
+        from config.supabase import ExchangeRates
+        from exchange.backfill import carry_forward_rates
         from exchange.market_calendar import is_non_business_day
         from exchange.merge_exchangerate import collect_exchange_rate
 
+        store = ExchangeRates()
         day = pendulum.now('Asia/Seoul').date()
         if is_non_business_day(day):
-            with closing(connect()) as connection:
-                _, missing = carry_forward_rates(connection, day)
+            _, missing = carry_forward_rates(store, day)
             if missing:
                 raise RuntimeError(f'{day}에 이월할 전날 환율이 없는 통화: {sorted(missing)}')
             return None
@@ -56,7 +55,7 @@ with DAG(
         from config.currency import CURRENCY_QUOTE_UNITS
 
         if rates is None:
-            raise AirflowSkipException('휴일 환율을 PostgreSQL에서 이월했습니다.')
+            raise AirflowSkipException('휴일 환율을 Supabase에서 이월했습니다.')
 
         topic = 'exchangerate_data'
         partition_by_unit = {1: 0, 100: 1}
