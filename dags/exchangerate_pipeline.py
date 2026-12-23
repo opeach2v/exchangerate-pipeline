@@ -25,7 +25,19 @@ with DAG(
     # 1. 환율 수집
     @task(task_id='get_exchangerate')
     def get_merge_exchangerate_data():
+        from contextlib import closing
+
+        from exchange.backfill import carry_forward_rates, connect
+        from exchange.market_calendar import is_non_business_day
         from exchange.merge_exchangerate import collect_exchange_rate
+
+        day = pendulum.now('Asia/Seoul').date()
+        if is_non_business_day(day):
+            with closing(connect()) as connection:
+                _, missing = carry_forward_rates(connection, day)
+            if missing:
+                raise RuntimeError(f'{day}에 이월할 전날 환율이 없는 통화: {sorted(missing)}')
+            return None
 
         rates = collect_exchange_rate()
         if not rates:
@@ -35,8 +47,12 @@ with DAG(
     # 2. kafka로 환율 전송
     @task(task_id='publish_exchangerate')
     def publish_exchangerate(rates):
+        from airflow.exceptions import AirflowSkipException
         from kafka import KafkaProducer
         from config.currency import CURRENCY_QUOTE_UNITS
+
+        if rates is None:
+            raise AirflowSkipException('휴일 환율을 PostgreSQL에서 이월했습니다.')
 
         topic = 'exchangerate_data'
         partition_by_unit = {1: 0, 100: 1}

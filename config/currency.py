@@ -28,4 +28,5 @@ CURRENCY_LIST = [
     "PLN",
     "RUB",
     "TRY",
+    "NZD"
 ]

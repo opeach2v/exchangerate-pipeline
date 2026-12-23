@@ -1,6 +1,5 @@
 from config.currency import CURRENCY_LIST
 
-from exchange.exchangeratedev import fetch_exchange_rate
 from exchange.ecos import fetch_ecos_rate
 from exchange.koreaexim import fetch_koreaexim_rate
 
@@ -24,32 +23,17 @@ def collect_exchange_rate():
             if currency in CURRENCY_LIST:
                 result_map.setdefault(currency, item)
 
-    # 1차: exchangerate.dev
+    # 1차: 한국은행 ECOS
     try:
-        result = fetch_exchange_rate()
+        result = fetch_ecos_rate()
         merge_result(result)
 
-        print(f"[exchangerate.dev] 수집: {len(result)}개")
+        print(f"[ECOS] 수집: {len(result)}개")
 
     except Exception as error:
-        print(f"[exchangerate.dev] 오류: {type(error).__name__}")
+        print(f"[ECOS] 오류: {type(error).__name__}")
 
-    # 2차: 한국은행 ECOS
-    missing_currency = get_missing_currency()
-
-    if missing_currency:
-        print(f"[ECOS] 조회 대상: {missing_currency}")
-
-        try:
-            result = fetch_ecos_rate(missing_currency)
-            merge_result(result)
-
-            print(f"[ECOS] 수집: {len(result)}개")
-
-        except Exception as error:
-            print(f"[ECOS] 오류: {type(error).__name__}")
-
-    # 3차: 한국수출입은행
+    # 2차: 한국수출입은행
     missing_currency = get_missing_currency()
 
     if missing_currency:

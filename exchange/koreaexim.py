@@ -23,7 +23,7 @@ CURRENCY_MAP = {
 }
 
 
-def fetch_koreaexim_rate(currency_list=None):
+def fetch_koreaexim_rate(currency_list=None, *, target_date=None):
     if not API_KEY:
         raise RuntimeError("KOREAEXIM_API_KEY가 없습니다.")
 
@@ -34,17 +34,21 @@ def fetch_koreaexim_rate(currency_list=None):
         return []
 
     collected_at = datetime.now(KST)
-    date = collected_at.strftime("%Y%m%d")
+    quote_date = target_date or collected_at.date()
+    date = quote_date.strftime("%Y%m%d")
 
-    response = requests.get(
-        API_URL,
-        params={
-            "authkey": API_KEY,
-            "searchdate": date,
-            "data": "AP01",
-        },
-        timeout=15,
-    )
+    try:
+        response = requests.get(
+            API_URL,
+            params={
+                "authkey": API_KEY,
+                "searchdate": date,
+                "data": "AP01",
+            },
+            timeout=15,
+        )
+    except requests.RequestException as error:
+        raise RuntimeError(f"KOREAEXIM 연결 실패: {type(error).__name__}") from None
 
     if not response.ok:
         raise RuntimeError(
@@ -96,7 +100,7 @@ def fetch_koreaexim_rate(currency_list=None):
             continue
 
         result.append({
-            "date": collected_at.strftime("%Y-%m-%d"),
+            "date": quote_date.isoformat(),
             "currency": currency,
             "rate": rate / unit,
             "provider": "koreaexim",

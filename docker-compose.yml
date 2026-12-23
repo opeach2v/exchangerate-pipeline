@@ -1,11 +1,15 @@
 x-airflow-common: &airflow-common
   image: apache/airflow:3.1.8
   environment:
-    _PIP_ADDITIONAL_REQUIREMENTS: kafka-python requests python-dotenv
+    _PIP_ADDITIONAL_REQUIREMENTS: kafka-python requests python-dotenv holidays
     PYTHONPATH: /opt/airflow/project
     ECOS_API_KEY: ${ECOS_API_KEY:-}
-    EXCHANGE_RATE_API_KEY: ${EXCHANGE_RATE_API_KEY:-}
     KOREAEXIM_API_KEY: ${KOREAEXIM_API_KEY:-}
+    PIPELINE_DB_HOST: ${PIPELINE_DB_HOST:-}
+    PIPELINE_DB_PORT: ${PIPELINE_DB_PORT:-}
+    PIPELINE_DB_NAME: ${PIPELINE_DB_NAME:-}
+    PIPELINE_DB_USER: ${PIPELINE_DB_USER:-}
+    PIPELINE_DB_PASSWORD: ${PIPELINE_DB_PASSWORD:-}
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
