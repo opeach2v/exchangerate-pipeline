@@ -3,7 +3,7 @@ from os import getenv
 
 import pendulum
 from airflow.sdk import DAG, task
-from airflow.timetables.trigger import CronTriggerTimetable
+from airflow.timetables.trigger import MultipleCronTriggerTimetable
 
 default_args = dict(
     owner= 'exchange-air',
@@ -18,7 +18,11 @@ with DAG(
     'exchangerate-stream',
     default_args=default_args,
     start_date=pendulum.datetime(2026, 12, 21, 12, tz='Asia/Seoul'),
-    schedule=CronTriggerTimetable('0 */3 * * *', timezone='Asia/Seoul'),
+    schedule=MultipleCronTriggerTimetable(
+        '0 */3 * * 1-5',
+        '0 0 * * 0,6',
+        timezone='Asia/Seoul',
+    ),
     catchup=False,
     is_paused_upon_creation=False,
 ) as dag:

@@ -1,6 +1,6 @@
 # 환율 수집 파이프라인
 
-Airflow가 원화 기준 일별 고시환율을 3시간마다 조회해 Kafka에 보낸다. Spark는 수집한 값을 일별로 집계해 PostgreSQL에 저장한다.
+Airflow가 월요일부터 금요일까지 3시간 간격으로 실행된다. 영업일에 조회한 환율은 Kafka를 거쳐 Spark가 일별로 집계하고 PostgreSQL에 저장한다. 토요일과 일요일은 하루 한 번 PostgreSQL에서 전날 환율을 이월한다.
 
 <br>
 
@@ -31,7 +31,7 @@ API 서버 컨테이너를 새로 만들었다면 다시 확인하면 된다.
 docker compose exec -T airflow-api-server cat /opt/airflow/simple_auth_manager_passwords.json.generated
 ```
 
-`exchangerate-stream` DAG의 **Graph**에서 `get_exchangerate → publish_exchangerate → call_spark` 순서로 연결된 태스크를 볼 수 있다. 예약은 2026-12-21 12:00부터 한국시간 기준 3시간 간격이다. 바로 확인하려면 **Trigger DAG**를 눌러 수동 실행한다. Spark 작업 로그는 `docker compose logs spark-runner`에서 확인할 수 있다.
+`exchangerate-stream` DAG의 **Graph**에서 `get_exchangerate → publish_exchangerate → call_spark` 순서로 연결된 태스크를 볼 수 있다. 한국시간 기준 월요일부터 금요일까지 `00:00`부터 3시간마다, 토요일과 일요일은 `00:00`에 하루 한 번 실행한다. 바로 확인하려면 **Trigger DAG**를 눌러 수동 실행한다. Spark 작업 로그는 `docker compose logs spark-runner`에서 확인할 수 있다.
 
 `dags/`를 컨테이너에 연결해 두었으므로 DAG 파일을 저장하면 Airflow가 다시 읽는다. 변경 내용이 바로 안 보이면 잠깐 기다렸다가 화면을 새로고침한다.
 
