@@ -26,11 +26,8 @@ def fetch_exchange_rate():
         timeout=15,
     )
 
-    # API 요청 실패 시 상세 오류 출력
     if not response.ok:
-        print("Status:", response.status_code)
-        print("Response:", response.text)
-        response.raise_for_status()
+        raise RuntimeError(f"exchangerate.dev HTTP 오류: {response.status_code}")
 
     data = response.json()
 

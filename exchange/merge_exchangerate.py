@@ -1,7 +1,15 @@
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
 from config.currency import CURRENCY_LIST
 
+from exchange.colombia_trm import fetch_cop_per_usd
 from exchange.ecos import fetch_ecos_rate
+from exchange.exchangeratedev import fetch_exchange_rate
 from exchange.koreaexim import fetch_koreaexim_rate
+
+
+KST = ZoneInfo("Asia/Seoul")
 
 
 def collect_exchange_rate():
@@ -23,30 +31,49 @@ def collect_exchange_rate():
             if currency in CURRENCY_LIST:
                 result_map.setdefault(currency, item)
 
-    # 1차: 한국은행 ECOS
+    # 실시간 환율 우선
     try:
-        result = fetch_ecos_rate()
+        result = fetch_exchange_rate()
         merge_result(result)
-
-        print(f"[ECOS] 수집: {len(result)}개")
-
+        print(f"[exchangerate.dev] 수집: {len(result)}개")
     except Exception as error:
-        print(f"[ECOS] 오류: {type(error).__name__}")
+        print(f"[exchangerate.dev] 오류: {type(error).__name__}")
 
-    # 2차: 한국수출입은행
-    missing_currency = get_missing_currency()
-
-    if missing_currency:
-        print(f"[KOREAEXIM] 조회 대상: {missing_currency}")
-
+    # 빠진 통화만 일별 환율로 보완
+    for provider, fetch_rates in (
+        ("ECOS", fetch_ecos_rate),
+        ("KOREAEXIM", fetch_koreaexim_rate),
+    ):
+        missing_currency = get_missing_currency()
+        if not missing_currency:
+            break
+        print(f"[{provider}] 조회 대상: {missing_currency}")
         try:
-            result = fetch_koreaexim_rate(missing_currency)
+            result = fetch_rates(missing_currency)
             merge_result(result)
-
-            print(f"[KOREAEXIM] 수집: {len(result)}개")
-
+            print(f"[{provider}] 수집: {len(result)}개")
         except Exception as error:
-            print(f"[KOREAEXIM] 오류: {type(error).__name__}")
+            print(f"[{provider}] 오류: {type(error).__name__}")
+
+    if "COP" in CURRENCY_LIST and "COP" not in result_map and "USD" in result_map:
+        usd = result_map["USD"]
+        day = date.fromisoformat(usd["date"])
+        try:
+            cop_per_usd = fetch_cop_per_usd(day, day).get(day)
+            if cop_per_usd is not None:
+                result_map["COP"] = {
+                    "date": usd["date"],
+                    "currency": "COP",
+                    "rate": usd["rate"] / cop_per_usd,
+                    "provider": "colombia_trm",
+                    "source": "cross_rate",
+                    "effective_at": day.isoformat(),
+                    "krw_effective_at": usd["effective_at"],
+                    "is_stale": usd["is_stale"],
+                    "collected_at": datetime.now(KST).isoformat(),
+                }
+        except Exception as error:
+            print(f"[콜롬비아 TRM] 오류: {type(error).__name__}")
 
     # 기존 통화 목록 순서대로 반환
     return [

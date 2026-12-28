@@ -9,6 +9,7 @@ Airflow가 월요일부터 금요일까지 3시간 간격으로 실행된다. �
 Docker Desktop을 켜고 프로젝트 루트의 `.env`에 환율 API 키와 Supabase 접속 정보를 넣는다.
 
 ```dotenv
+EXCHANGE_RATE_API_KEY=
 ECOS_API_KEY=
 KOREAEXIM_API_KEY=
 SUPABASE_URL=https://<project-ref>.supabase.co
@@ -54,7 +55,7 @@ docker compose exec -T airflow-api-server cat /opt/airflow/simple_auth_manager_p
 
 ## 수집과 전송
 
-1. [`exchange/merge_exchangerate.py`](exchange/merge_exchangerate.py)에서 한국은행 ECOS의 일별 환율을 먼저 조회한다. 빠진 통화만 한국수출입은행의 고시환율로 보완한다.
+1. [`exchange/merge_exchangerate.py`](exchange/merge_exchangerate.py)에서 exchangerate.dev의 실시간 환율을 먼저 조회한다. 빠진 통화는 한국은행 ECOS와 한국수출입은행 순으로 보완한다. COP가 여전히 없으면 USD/KRW와 콜롬비아 공식 기준환율로 환산한다.
 2. [`dags/exchangerate_pipeline.py`](dags/exchangerate_pipeline.py)의 수집 태스크는 환율이 한 건도 없으면 실패 처리한다. 전송 태스크는 통화별 단위를 맞춰 Kafka에 보낸 뒤 브로커의 수신 확인을 기다린다. 태스크가 실패하면 Airflow가 최대 3회 재시도한다.
 
 토요일, 일요일, 한국 공휴일에는 전날 Supabase에 저장된 통화별 환율을 당일에 이월한다. `unit`, `rate_avg`, `last_at`은 전날 값을 그대로 쓰고 이미 저장된 행은 보존한다. 이 날은 Supabase에 직접 저장하므로 Kafka 전송과 Spark 집계를 건너뛴다. 전날 값이 빠진 통화는 실행 로그에 남는다.

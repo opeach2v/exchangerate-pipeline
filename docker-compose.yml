@@ -43,6 +43,7 @@ services:
     command: scheduler
     environment:
       <<: *airflow-env
+      EXCHANGE_RATE_API_KEY: ${EXCHANGE_RATE_API_KEY:-}
       SUPABASE_URL: ${SUPABASE_URL:-}
       SUPABASE_API_KEY: ${SUPABASE_API_KEY:-}
     depends_on:
