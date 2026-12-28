@@ -6,6 +6,7 @@ from config.currency import CURRENCY_LIST
 from exchange.colombia_trm import fetch_cop_per_usd
 from exchange.ecos import fetch_ecos_rate
 from exchange.exchangeratedev import fetch_exchange_rate
+from exchange.frankfurter import fetch_frankfurter_rate
 from exchange.koreaexim import fetch_koreaexim_rate
 
 
@@ -42,6 +43,7 @@ def collect_exchange_rate():
     # 빠진 통화만 일별 환율로 보완
     for provider, fetch_rates in (
         ("ECOS", fetch_ecos_rate),
+        ("Frankfurter", fetch_frankfurter_rate),
         ("KOREAEXIM", fetch_koreaexim_rate),
     ):
         missing_currency = get_missing_currency()
